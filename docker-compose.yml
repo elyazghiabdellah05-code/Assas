@@ -1,0 +1,267 @@
+name: assas
+
+x-mongo: &mongo
+  image: mongo:8.0
+  restart: unless-stopped
+  mem_limit: 768m
+  entrypoint:
+    - bash
+    - -c
+    - |
+      printf '%s' "$$MONGO_KEY" > /etc/mongo-keyfile
+      chown mongodb:mongodb /etc/mongo-keyfile
+      chmod 400 /etc/mongo-keyfile
+      exec docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /etc/mongo-keyfile --wiredTigerCacheSizeGB 0.25
+  healthcheck:
+    test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+    interval: 30s
+    timeout: 20s
+    retries: 5
+    start_period: 40s
+
+x-neo4j: &neo4j
+  image: neo4j:5-enterprise
+  restart: unless-stopped
+  mem_limit: 1300m
+  extra_hosts:
+    - "neo4j1:172.28.0.11"
+    - "neo4j2:172.28.0.12"
+    - "neo4j3:172.28.0.13"
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+    interval: 15s
+    timeout: 10s
+    retries: 10
+    start_period: 90s
+
+x-neo4j-env: &neo4j-env
+  NEO4J_ACCEPT_LICENSE_AGREEMENT: "eval"
+  NEO4J_AUTH: neo4j/${NEO4J_PASSWORD}
+  NEO4J_initial_dbms_default__primaries__count: "3"
+  NEO4J_dbms_cluster_discovery_endpoints: "neo4j1:5000,neo4j2:5000,neo4j3:5000"
+  NEO4J_server_memory_heap_max__size: "512M"
+  NEO4J_server_memory_pagecache_size: "256M"
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: assas-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: assas
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d assas"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: assas-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+    ports:
+      - "127.0.0.1:5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    mem_limit: 512m
+    depends_on:
+      - postgres
+
+  mongo1:
+    <<: *mongo
+    container_name: assas-mongo1
+    environment:
+      MONGO_KEY: ${MONGO_KEY}
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD}
+    volumes:
+      - mongo1_data:/data/db
+
+  mongo2:
+    <<: *mongo
+    container_name: assas-mongo2
+    environment:
+      MONGO_KEY: ${MONGO_KEY}
+    volumes:
+      - mongo2_data:/data/db
+
+  mongo3:
+    <<: *mongo
+    container_name: assas-mongo3
+    environment:
+      MONGO_KEY: ${MONGO_KEY}
+    volumes:
+      - mongo3_data:/data/db
+
+  mongo-express:
+    image: mongo-express:1.0.2
+    container_name: assas-mongo-express
+    restart: unless-stopped
+    environment:
+      ME_CONFIG_MONGODB_URL: mongodb://root:${MONGO_ROOT_PASSWORD}@mongo1:27017,mongo2:27017,mongo3:27017/?replicaSet=rs0&authSource=admin
+      ME_CONFIG_MONGODB_ENABLE_ADMIN: "true"
+      ME_CONFIG_BASICAUTH: "true"
+      ME_CONFIG_BASICAUTH_ENABLED: "true"
+      ME_CONFIG_BASICAUTH_USERNAME: admin
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASSWORD}
+    ports:
+      - "127.0.0.1:8081:8081"
+    mem_limit: 256m
+    depends_on:
+      - mongo1
+      - mongo2
+      - mongo3
+
+  postgres-copie:
+    image: postgres:17
+    container_name: assas-postgres-copie
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD}
+      REPLICATION_PASSWORD: ${PG_REPLICATION_PASSWORD}
+    entrypoint:
+      - bash
+      - -c
+      - |
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          mkdir -p "$$PGDATA"
+          chown postgres:postgres "$$PGDATA"
+          chmod 700 "$$PGDATA"
+          until PGPASSWORD="$$REPLICATION_PASSWORD" gosu postgres pg_basebackup -h postgres -U replicateur -D "$$PGDATA" -R -X stream; do
+            echo "PostgreSQL principal pas encore pret, nouvel essai..."
+            sleep 3
+          done
+        fi
+        exec docker-entrypoint.sh postgres
+    volumes:
+      - pg_copie_data:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d assas"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  neo4j1:
+    <<: *neo4j
+    container_name: assas-neo4j1
+    hostname: neo4j1
+    networks:
+      default:
+        ipv4_address: 172.28.0.11
+    environment:
+      <<: *neo4j-env
+      NEO4J_server_default__advertised__address: "neo4j1"
+    ports:
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+    volumes:
+      - neo4j1_data:/data
+
+  neo4j2:
+    <<: *neo4j
+    container_name: assas-neo4j2
+    hostname: neo4j2
+    networks:
+      default:
+        ipv4_address: 172.28.0.12
+    environment:
+      <<: *neo4j-env
+      NEO4J_server_default__advertised__address: "neo4j2"
+    ports:
+      - "127.0.0.1:7475:7474"
+      - "127.0.0.2:7687:7687"
+    volumes:
+      - neo4j2_data:/data
+
+  neo4j3:
+    <<: *neo4j
+    container_name: assas-neo4j3
+    hostname: neo4j3
+    networks:
+      default:
+        ipv4_address: 172.28.0.13
+    environment:
+      <<: *neo4j-env
+      NEO4J_server_default__advertised__address: "neo4j3"
+    ports:
+      - "127.0.0.1:7476:7474"
+      - "127.0.0.3:7687:7687"
+    volumes:
+      - neo4j3_data:/data
+
+  # ---------- Application ----------
+  backend:
+    build: ./backend
+    container_name: assas-backend
+    restart: unless-stopped
+    environment:
+      DEMO_MODE: ${DEMO_MODE:-true}
+      NEO4J_ENABLED: ${NEO4J_ENABLED:-true}
+      PG_HOST: postgres
+      PG_REPLICA_HOST: postgres-copie
+      PG_SITE_PASSWORD: ${PG_SITE_PASSWORD}
+      PG_MOTEUR_PASSWORD: ${PG_MOTEUR_PASSWORD}
+      PG_DASHBOARD_PASSWORD: ${PG_DASHBOARD_PASSWORD}
+      PG_BASCULE_PASSWORD: ${PG_BASCULE_PASSWORD}
+      MONGO_HOSTS: mongo1:27017,mongo2:27017,mongo3:27017
+      MONGO_SITE_PASSWORD: ${MONGO_SITE_PASSWORD}
+      MONGO_MOTEUR_PASSWORD: ${MONGO_MOTEUR_PASSWORD}
+      MONGO_DASHBOARD_PASSWORD: ${MONGO_DASHBOARD_PASSWORD}
+      MONGO_IA_PASSWORD: ${MONGO_IA_PASSWORD}
+      NEO4J_HOSTS: neo4j1:7687,neo4j2:7687,neo4j3:7687
+      NEO4J_MOTEUR_PASSWORD: ${NEO4J_MOTEUR_PASSWORD}
+      NEO4J_DASHBOARD_PASSWORD: ${NEO4J_DASHBOARD_PASSWORD}
+    extra_hosts:
+      - "neo4j1:172.28.0.11"
+      - "neo4j2:172.28.0.12"
+      - "neo4j3:172.28.0.13"
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build: ./frontend
+    container_name: assas-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:80"
+    mem_limit: 64m
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pg_data:
+  pgadmin_data:
+  mongo1_data:
+  mongo2_data:
+  mongo3_data:
+  pg_copie_data:
+  neo4j1_data:
+  neo4j2_data:
+  neo4j3_data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+          ip_range: 172.28.0.128/25
