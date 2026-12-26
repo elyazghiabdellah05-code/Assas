@@ -78,7 +78,7 @@ Mesuré sur 300 attaques et 764 journées normales (une journée = l'activité d
 ## Démarrer
 
 > [!IMPORTANT]
-> Ce dépôt ne contient pas le fichier `.env`, qui garde les mots de passe. Un simple `git clone` ne suffit donc pas pour une nouvelle machine : il faut aussi créer le `.env`, les comptes et les clusters. Demandez le paquet d'installation à l'équipe.
+> Le fichier `.env`, qui garde les mots de passe, n'est pas dans le dépôt. [`.env.example`](.env.example) donne la liste des variables et une commande pour créer le vôtre. Sur une nouvelle machine, il faut aussi créer les comptes et les clusters. Les mots de passe des comptes PostgreSQL et la réplication ne sont pas encore dans un script : demandez le paquet d'installation à l'équipe.
 
 Sur une machine déjà installée :
 
@@ -146,6 +146,7 @@ mongo/              Replica set, collections et comptes
 neo4j/              Comptes et état du cluster
 demo/               Remise à zéro de la démonstration
 docker-compose.yml  Tous les conteneurs
+.env.example        Modèle du fichier .env
 ```
 
 ## Limites
@@ -154,6 +155,10 @@ docker-compose.yml  Tous les conteneurs
 - Tous les serveurs tournent sur une seule machine. Si elle tombe, tout s'arrête.
 - Le cluster Neo4j utilise la version Enterprise en essai de 30 jours.
 - Le mode démonstration permet de simuler des adresses IP. Il se désactive avec `DEMO_MODE=false`.
+
+## Tests
+
+Il y a 46 tests. 21 tournent sans base de données : la CI GitHub les lance à chaque push (liste dans [`ci.yml`](.github/workflows/ci.yml)). Les 25 autres vérifient les droits des comptes, les blocages et la sécurité des routes : ils ont besoin des conteneurs en marche.
 
 ## Équipe
 
@@ -164,6 +169,10 @@ docker-compose.yml  Tous les conteneurs
 | Bilal Dafir | [@bilaldafir](https://github.com/bilaldafir) |
 
 Module encadré par Mme Houda Mouttalib.
+
+## Licence
+
+[MIT](LICENSE).
 
 ---
 
